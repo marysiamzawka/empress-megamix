@@ -55,6 +55,7 @@ typedef struct {
  * its own slot but is in no folder */
 #define MAXVAR 32
 enum { VAR_SELECT, VAR_CCW, VAR_CW };   /* hold SELECT / SELECT + turntable counter-clockwise / clockwise */
+#define VAR_FIVEKEYS 1                 /* chance 1 in a song.txt variant line: a 5KEYS twin (native 5KEYS option or SELECT) */
 typedef struct {
     u16 main, var;                     /* slots */
     u8 how, pct;                       /* VAR_*, chance in % without input (CROSSROAD's Right Story: 20) */

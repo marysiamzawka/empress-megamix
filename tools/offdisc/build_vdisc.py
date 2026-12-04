@@ -130,6 +130,7 @@ HOOKS = {0x1896d0: (0x27bdff90, 'j', 'menu_draw_hook'), 0x1896d4: (0xffbf0050, N
          0x190e78: (JAL(0x1d8e30), 'jal', 'vis_hook'), 0x191c34: (JAL(0x1d8e30), 'jal', 'vis_hook'),
          # song variants (hold SELECT [+ turntable] while a song loads): the NO CRIME check's song getter
          0x1f5f18: (JAL(0x205e00), 'jal', 'var_hook'),
+        0x1e3050: (JAL(0x205e00), 'jal', 'chart_song_hook'),
          # music-select entry without a saved song: open a preview of the current folder too
          0x192018: (JAL(0x1dc460), 'jal', 'entry_hook'),
          # BPM panel FUN_00192ae0 (song s1): its `bltz s1` (a sign_nops site) -> bpm_hook: hide -1 / 99..103 / 124..

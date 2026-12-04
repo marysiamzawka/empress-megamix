@@ -809,6 +809,7 @@ saved_hook:
         jr $ra
         nop
         CCALL var_hook, variant_song    # 0x1f5f18 (NO CRIME check's song getter): added songs' variants
+        CCALL chart_song_hook, chart_song  # 0x1e3050 (play chart lookup's song getter): 5KEYS twins' charts
         CCALL spr_hook_w, spr_wheel     # FUN_001e3410..: song -> title sprite handles (added songs: loaded on demand)
         CCALL spr_hook_b, spr_big
         CCALL spr_hook_g, spr_genre

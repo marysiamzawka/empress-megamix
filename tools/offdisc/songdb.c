@@ -779,9 +779,18 @@ static u32 qr_variant_restore(s32 song);
 
 /* replaces the jal FUN_00205e00 of the NO CRIME check (0x1f5f18): an added song with variants loads one of them
  * when SELECT (+ turntable) is held, or by chance; the variant plays as alias VARIANT */
+static u32 variant_chart;                                  /* the picked variant is a 5KEYS twin with its own charts */
+static u32 five_keys_on(void)
+{
+    /* native working options 0x7a32a0 + side * 0x2c (filled by FUN_00203490 before the NO CRIME check):
+     * [5] AUTO SCRATCH (ALL-SCR gate), [6] 5KEYS from preferences +0x20: 1 = keys 6/7 auto, 2 = keys 1/2 auto
+     * (key-beam masks 0x60/0x3 and 0x3000/0x180 at 0x1fe174; any value makes an ASSIST CLEAR, FUN_00205830) */
+    return *(volatile u32 *)(0x7a32a0 + 6 * 4) || *(volatile u32 *)(0x7a32a0 + 0x2c + 6 * 4);
+}
+
 s32 variant_song(void)
 {
-    s32 s = song_now(), a = s & 0xff, row=song_catalog_row(s), i, sel, cw, ccw, pick = -1;
+    s32 s = song_now(), a = s & 0xff, row=song_catalog_row(s), i, sel, cw, ccw, five, pick = -1;
     u32 roll;
     u16 k;
 #ifndef HOST_TEST
@@ -790,25 +799,39 @@ s32 variant_song(void)
      * a handled source returns the non-song sentinel to skip its held key. */
     if(qr_variant_restore(s))return -1;
 #endif
+    variant_chart = 0;
     if (row < FIRST || a == VARIANT || !sdb.nvar) return s;
     k=row-FIRST;
     sel = pad_select(0) || pad_select(1);
     cw = pad_cw(0) || pad_cw(1);
     ccw = pad_ccw(0) || pad_ccw(1);
+    five = five_keys_on();
     DICE(roll);
     for (i = 0; i < (s32)sdb.nvar && i<MAXVAR && pick < 0; i++) {
         var_t *v = &sdb.vars[i];
         if (v->main != k) continue;
-        if (sel ? (v->how == VAR_SELECT && !cw && !ccw) || (v->how == VAR_CW && cw) || (v->how == VAR_CCW && ccw)
-                : v->pct && roll % 100 < v->pct)
+        /* 5KEYS twins (chance VAR_FIVEKEYS): the native 5KEYS option selects them, as on GOLD/DD/DJT */
+        if (v->pct == VAR_FIVEKEYS ? five || (sel && v->how == VAR_SELECT && !cw && !ccw)
+            : sel ? (v->how == VAR_SELECT && !cw && !ccw) || (v->how == VAR_CW && cw) || (v->how == VAR_CCW && ccw)
+                  : v->pct && roll % 100 < v->pct) {
             pick = v->var;
+            variant_chart = v->pct == VAR_FIVEKEYS;
+        }
         LOOP_PAD();
     }
     if (pick >= 0 && (u32)pick<sdb.n_new) {
         sdb.slot_of[VARIANT] = pick;
         SONG_OVERRIDE = VARIANT;
-    }
+    } else variant_chart = 0;
     return s;
+}
+
+/* replaces the song getter of the play chart's file lookup (FUN_001e3040 at 0x1e3050): EMPRESS reads the chart of
+ * the selected song even when SONG_OVERRIDE swaps the audio (NO CRIME J keeps NO CRIME's chart). A 5KEYS twin brings
+ * its own charts, so only then the chart follows the variant. */
+s32 chart_song(void)
+{
+    return variant_chart && SONG_OVERRIDE == VARIANT ? VARIANT : song_now();
 }
 
 #ifndef HOST_TEST
