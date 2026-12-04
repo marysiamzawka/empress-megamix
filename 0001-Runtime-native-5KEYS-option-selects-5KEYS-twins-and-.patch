@@ -1,0 +1,149 @@
+From 131701ea83e9fc636ea976e64e17c8018633d06c Mon Sep 17 00:00:00 2001
+From: megamix5k <megamix5k@example.invalid>
+Date: Fri, 4 Dec 2026 23:00:13 +0900
+Subject: [PATCH] Runtime: native 5KEYS option selects 5KEYS twins, and their
+ charts follow
+
+variant_song(): a variant whose chance is 1 (VAR_FIVEKEYS) is a 5KEYS twin.
+It is picked when the native 5KEYS option is on for either side (working
+options 0x7a32a0 + side*0x2c, word [6], filled by FUN_00203490 before the
+NO CRIME check), or with SELECT like other select variants.
+
+chart_song(): FUN_001e3040 (play chart lookup, called only by the chart
+loader FUN_001e6b00) reads the chart of the selected song even when
+SONG_OVERRIDE swaps the audio. Hook its song getter at 0x1e3050 so a picked
+5KEYS twin also brings its own charts. Existing variants (NO CRIME J, BOYS,
+REMINISCENCE, CROSSROAD) keep their current behaviour.
+
+Built with LLVM 23.1.3; unmodified R171 sources rebuild byte-identically.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01JNmKVTPVeEcRU29G8GhY7g
+---
+ tools/offdisc/build_vdisc.py       |  1 +
+ tools/offdisc/reference-words.json |  1 +
+ tools/offdisc/songdb.S             |  1 +
+ tools/offdisc/songdb.c             | 31 ++++++++++++++++++++++++++----
+ tools/offdisc/songdb.h             |  1 +
+ 5 files changed, 31 insertions(+), 4 deletions(-)
+
+diff --git a/tools/offdisc/build_vdisc.py b/tools/offdisc/build_vdisc.py
+index 04198fc..efa284a 100644
+--- a/tools/offdisc/build_vdisc.py
++++ b/tools/offdisc/build_vdisc.py
+@@ -130,6 +130,7 @@ HOOKS = {0x1896d0: (0x27bdff90, 'j', 'menu_draw_hook'), 0x1896d4: (0xffbf0050, N
+          0x190e78: (JAL(0x1d8e30), 'jal', 'vis_hook'), 0x191c34: (JAL(0x1d8e30), 'jal', 'vis_hook'),
+          # song variants (hold SELECT [+ turntable] while a song loads): the NO CRIME check's song getter
+          0x1f5f18: (JAL(0x205e00), 'jal', 'var_hook'),
++        0x1e3050: (JAL(0x205e00), 'jal', 'chart_song_hook'),
+          # music-select entry without a saved song: open a preview of the current folder too
+          0x192018: (JAL(0x1dc460), 'jal', 'entry_hook'),
+          # BPM panel FUN_00192ae0 (song s1): its `bltz s1` (a sign_nops site) -> bpm_hook: hide -1 / 99..103 / 124..
+diff --git a/tools/offdisc/reference-words.json b/tools/offdisc/reference-words.json
+index 59f746c..3759514 100644
+--- a/tools/offdisc/reference-words.json
++++ b/tools/offdisc/reference-words.json
+@@ -751,6 +751,7 @@
+     "1e1a64": "0000282d",
+     "1e1d90": "27bdffb0",
+     "1e1d94": "ffbf0040",
++    "1e3050": "0c081780",
+     "1e3350": "27bdffe0",
+     "1e3354": "ffbf0010",
+     "1e3390": "27bdffe0",
+diff --git a/tools/offdisc/songdb.S b/tools/offdisc/songdb.S
+index dc8d3a1..574cc0a 100644
+--- a/tools/offdisc/songdb.S
++++ b/tools/offdisc/songdb.S
+@@ -809,6 +809,7 @@ saved_hook:
+         jr $ra
+         nop
+         CCALL var_hook, variant_song    # 0x1f5f18 (NO CRIME check's song getter): added songs' variants
++        CCALL chart_song_hook, chart_song  # 0x1e3050 (play chart lookup's song getter): 5KEYS twins' charts
+         CCALL spr_hook_w, spr_wheel     # FUN_001e3410..: song -> title sprite handles (added songs: loaded on demand)
+         CCALL spr_hook_b, spr_big
+         CCALL spr_hook_g, spr_genre
+diff --git a/tools/offdisc/songdb.c b/tools/offdisc/songdb.c
+index 53a1193..405f1ef 100644
+--- a/tools/offdisc/songdb.c
++++ b/tools/offdisc/songdb.c
+@@ -779,9 +779,18 @@ static u32 qr_variant_restore(s32 song);
+ 
+ /* replaces the jal FUN_00205e00 of the NO CRIME check (0x1f5f18): an added song with variants loads one of them
+  * when SELECT (+ turntable) is held, or by chance; the variant plays as alias VARIANT */
++static u32 variant_chart;                                  /* the picked variant is a 5KEYS twin with its own charts */
++static u32 five_keys_on(void)
++{
++    /* native working options 0x7a32a0 + side * 0x2c (filled by FUN_00203490 before the NO CRIME check):
++     * [5] AUTO SCRATCH (ALL-SCR gate), [6] 5KEYS from preferences +0x20: 1 = keys 6/7 auto, 2 = keys 1/2 auto
++     * (key-beam masks 0x60/0x3 and 0x3000/0x180 at 0x1fe174; any value makes an ASSIST CLEAR, FUN_00205830) */
++    return *(volatile u32 *)(0x7a32a0 + 6 * 4) || *(volatile u32 *)(0x7a32a0 + 0x2c + 6 * 4);
++}
++
+ s32 variant_song(void)
+ {
+-    s32 s = song_now(), a = s & 0xff, row=song_catalog_row(s), i, sel, cw, ccw, pick = -1;
++    s32 s = song_now(), a = s & 0xff, row=song_catalog_row(s), i, sel, cw, ccw, five, pick = -1;
+     u32 roll;
+     u16 k;
+ #ifndef HOST_TEST
+@@ -790,27 +799,41 @@ s32 variant_song(void)
+      * a handled source returns the non-song sentinel to skip its held key. */
+     if(qr_variant_restore(s))return -1;
+ #endif
++    variant_chart = 0;
+     if (row < FIRST || a == VARIANT || !sdb.nvar) return s;
+     k=row-FIRST;
+     sel = pad_select(0) || pad_select(1);
+     cw = pad_cw(0) || pad_cw(1);
+     ccw = pad_ccw(0) || pad_ccw(1);
++    five = five_keys_on();
+     DICE(roll);
+     for (i = 0; i < (s32)sdb.nvar && i<MAXVAR && pick < 0; i++) {
+         var_t *v = &sdb.vars[i];
+         if (v->main != k) continue;
+-        if (sel ? (v->how == VAR_SELECT && !cw && !ccw) || (v->how == VAR_CW && cw) || (v->how == VAR_CCW && ccw)
+-                : v->pct && roll % 100 < v->pct)
++        /* 5KEYS twins (chance VAR_FIVEKEYS): the native 5KEYS option selects them, as on GOLD/DD/DJT */
++        if (v->pct == VAR_FIVEKEYS ? five || (sel && v->how == VAR_SELECT && !cw && !ccw)
++            : sel ? (v->how == VAR_SELECT && !cw && !ccw) || (v->how == VAR_CW && cw) || (v->how == VAR_CCW && ccw)
++                  : v->pct && roll % 100 < v->pct) {
+             pick = v->var;
++            variant_chart = v->pct == VAR_FIVEKEYS;
++        }
+         LOOP_PAD();
+     }
+     if (pick >= 0 && (u32)pick<sdb.n_new) {
+         sdb.slot_of[VARIANT] = pick;
+         SONG_OVERRIDE = VARIANT;
+-    }
++    } else variant_chart = 0;
+     return s;
+ }
+ 
++/* replaces the song getter of the play chart's file lookup (FUN_001e3040 at 0x1e3050): EMPRESS reads the chart of
++ * the selected song even when SONG_OVERRIDE swaps the audio (NO CRIME J keeps NO CRIME's chart). A 5KEYS twin brings
++ * its own charts, so only then the chart follows the variant. */
++s32 chart_song(void)
++{
++    return variant_chart && SONG_OVERRIDE == VARIANT ? VARIANT : song_now();
++}
++
+ #ifndef HOST_TEST
+ #include "gauge_shift.c"
+ static void bn_reset(void),bn_start(void),bn_draw(void);
+diff --git a/tools/offdisc/songdb.h b/tools/offdisc/songdb.h
+index b2d7316..85f124a 100644
+--- a/tools/offdisc/songdb.h
++++ b/tools/offdisc/songdb.h
+@@ -55,6 +55,7 @@ typedef struct {
+  * its own slot but is in no folder */
+ #define MAXVAR 32
+ enum { VAR_SELECT, VAR_CCW, VAR_CW };   /* hold SELECT / SELECT + turntable counter-clockwise / clockwise */
++#define VAR_FIVEKEYS 1                 /* chance 1 in a song.txt variant line: a 5KEYS twin (native 5KEYS option or SELECT) */
+ typedef struct {
+     u16 main, var;                     /* slots */
+     u8 how, pct;                       /* VAR_*, chance in % without input (CROSSROAD's Right Story: 20) */
+-- 
+2.43.0
+
