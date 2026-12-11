@@ -452,8 +452,12 @@ void asset_workspace_exit(s32 big)
 void asset_unpack(void *request,u32 *entry)
 {
     const u8 *input=asset_input(request),*packed;
-    const u32 *sizes=(const u32 *)(input+8);
-    u32 n=*(const u16 *)(input+2),total,meta=sizes[0],i,offset;
+    u32 n=*(const u16 *)(input+2),table_bytes=(n+1)*8;
+    /* Generated title cards have a four-byte prefix. EMPRESS DATA1
+     * uses eight bytes, including the native word before the size pairs. */
+    u32 prefix=*(const u16 *)input==4+table_bytes?4:8;
+    const u32 *sizes=(const u32 *)(input+prefix);
+    u32 total,meta=sizes[0],i,offset;
     u8 *base,*sheet;
     asset_parts_t *parts=0;
     if(n>32 || !meta || meta>0x2000000u)goto failed;
@@ -477,7 +481,7 @@ void asset_unpack(void *request,u32 *entry)
         }
         asset_memory.split_loads++;
     }
-    packed=input+16+n*8;
+    packed=input+prefix+table_bytes;
     asset_decode(base,packed,meta);
     entry[0]=(u32)base;
     asset_register(entry); /* original sprite/animation/track pointer relocation */
