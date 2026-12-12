@@ -1195,11 +1195,66 @@ vd_fio_reject_hook:
 
         ASSET_HOOK resource_graph_target_hook, resource_graph_target
         ASSET_HOOK resource_note_count_hook, resource_note_count
+        .globl resource_rate_hook
+resource_rate_hook:
+        SAVE
+        lw $4, 0($21)
+        lw $5, 4($21)
+        lw $6, 8($21)
+        jal resource_rate_available
+        lw $7, 12($21)
+        RESTORE
+        j 0x21d2d4
+        nop
         ASSET_HOOK resource_derived_save_hook, resource_derived_save
         GSM_BODY resource_profile_rebuild_body, 0x27bdff90, 0x0000282d, 0x1e1a68
         GSM_BODY resource_profile_baseline_body, 0x27bdffb0, 0xffbf0040, 0x1e1d98
         ASSET_HOOK resource_profile_rebuild_hook, resource_profile_rebuild
         ASSET_HOOK resource_profile_baseline_hook, resource_profile_baseline
+
+        # Player-owned call sites only. Tail-call the guarded retail
+        # entry for native rows with all six n32 arguments intact.
+        .macro PERSONAL name, body, retail
+        .globl \name
+\name:
+        sltiu $at, $a1, E16_RESOURCE_SONGS
+        beq $at, $zero, 1f
+        nop
+        j \retail
+        nop
+1:      SAVE
+        jal \body
+        nop
+        RESTORE
+        jr $ra
+        nop
+        .endm
+        PERSONAL personal_best_hook, personal_best, 0x177ad0
+        PERSONAL personal_read_hook, personal_read, 0x177750
+        PERSONAL personal_write_hook, personal_write, 0x1778c0
+        PERSONAL personal_reset_hook, personal_reset, 0x177970
+
+        # Retail has already excluded FIRST TRY and disabled comparisons.
+        # s5 = live personal sample, s7 = judged notes >= total (also gates
+        # the LV row). Only change the local operand, never the bar or ghost.
+        .globl personal_delta_hook
+personal_delta_hook:
+        bgez $s5, 1f
+        nop
+        lw $v0, -0x75e4($gp)       # current song, as in 0x205e00
+        sltiu $at, $v0, FIRST      # native rows retain the retail path
+        bne $at, $zero, 1f
+        nop
+        beq $s7, $zero, 2f
+        lw $v0, 0x10($s4)         # final personal best, not the rival
+        blez $v0, 2f
+        nop
+        move $s5, $v0
+1:      lw $v0, 0x0c($s4)
+        j 0x1ed9cc
+        slt $at, $v0, $s5
+2:      j 0x1edb74                # no MYBEST row; keep TARGET and LV
+        nop
 
         # The two rival formats own exactly99 songs x2styles x4stored charts.
         # Every reader/writer enters here, including graph, result and reset.

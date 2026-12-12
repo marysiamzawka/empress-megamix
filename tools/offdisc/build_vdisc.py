@@ -179,6 +179,26 @@ for _at,_w0,_w1,_name in [(0x1fac80,0x27bdffb0,0x3c030028,'load'),(0x1ff550,0x27
     HOOKS[_at]=(_w0,'j','ca_'+_name+'_hook');HOOKS[_at+4]=(_w1,None,None)
 for _at,_target,_name in [(0x1fb86c,0x131410,'ca_turn_hook'),(0x1fbfa0,0x1f6430,'ca_cover_gate_hook'),(0x1fc260,0x1f6430,'ca_cover_gate_hook')]:
     assert _at not in HOOKS;HOOKS[_at]=(JAL(_target),'jal',_name)
+# Only the player's own getters use imported graphs. The original jal
+# delay slots still supply arguments. Rival callers retain the entry guards.
+for _at,_target,_name in (
+    (0x1f017c,0x177ad0,'personal_best_hook'),
+    (0x20f608,0x177ad0,'personal_best_hook'),
+    (0x1e4e70,0x177750,'personal_read_hook'),
+    (0x1e500c,0x1778c0,'personal_write_hook'),
+    (0x18e0a4,0x177970,'personal_reset_hook')):
+    assert _at not in HOOKS
+    HOOKS[_at]=(JAL(_target),'jal',_name)
+# Move the personal delta's load and signed comparison together. No
+# changes to the separate rival, level, bar or FIRST TRY branches.
+assert 0x1ed9c4 not in HOOKS and 0x1ed9c8 not in HOOKS
+HOOKS[0x1ed9c4]=(0x8e82000c,'j','personal_delta_hook')
+HOOKS[0x1ed9c8]=(0x0055082a,None,None)
+# The percent label has a branch-likely, including a zeroing delay
+# slot. Replace the load and branch together and resume at the boolean test.
+assert 0x21d2b8 not in HOOKS and 0x21d2bc not in HOOKS
+HOOKS[0x21d2b8]=(0x8ea20000,'j','resource_rate_hook')
+HOOKS[0x21d2bc]=(0x04420005,None,None)
 # Resource entry hooks protect all callers, rather than selected UI call sites.
 RESOURCE_HOOKS = (
     (0x177750,0x24020004,0x10e2000c,'resource_rival_graph_a'),
@@ -481,7 +501,7 @@ def main():
     probe_id=None
     if os.environ.get('INPUT_LOG')=='1':
         h=hashlib.sha256()
-        for name in ('vdisc.c','songdb.c','songdb.S','random_title.h','save_runtime.c','save_text.h','save_compact.c','profile_location.h','save_checkpoint.c','save_checkpoint.h','profile_format.c','profile_format.h','profile_wire.h','profile_schema.c','profile_schema.h','profile_async.c','profile_async.h','profile_transaction.c','profile_transaction.h','profile_mc.c','profile_mc.h','songdb.h','song_window.c','menu_settings.h','mod_menu.c','play_preview.c','play_preview_editor.c','customize_settings.h','custom_art.h','customize_render.c','customize_judgement.c','customize_assets.c','ui_overlay.c','live_controller.c','quick_retry.c','lane_options.c','native_modifiers.c','floating_hispeed.c','lift.c','bpm_notice.c','gauge_shift.c','fast_slow.c','audio_dispatch.c','ranking.c','song_reference.c','song_resources.c','song_resources.h','result_title.c','select_artwork.c','wheel_cache.h','asset_memory.c','eighth_hud.c','eighth_hud_assets.h','input_probe.c','input_probe.h','io_probe.c','io_probe.h','build_vdisc.py'):
+        for name in ('vdisc.c','songdb.c','songdb.S','random_title.h','save_runtime.c','save_text.h','save_compact.c','personal_graph.c','personal_graph.h','profile_location.h','save_checkpoint.c','save_checkpoint.h','profile_format.c','profile_format.h','profile_wire.h','profile_schema.c','profile_schema.h','profile_async.c','profile_async.h','profile_transaction.c','profile_transaction.h','profile_mc.c','profile_mc.h','songdb.h','song_window.c','menu_settings.h','mod_menu.c','play_preview.c','play_preview_editor.c','customize_settings.h','custom_art.h','customize_render.c','customize_judgement.c','customize_assets.c','ui_overlay.c','live_controller.c','quick_retry.c','lane_options.c','native_modifiers.c','floating_hispeed.c','lift.c','bpm_notice.c','gauge_shift.c','fast_slow.c','audio_dispatch.c','ranking.c','song_reference.c','song_resources.c','song_resources.h','result_title.c','select_artwork.c','wheel_cache.h','asset_memory.c','eighth_hud.c','eighth_hud_assets.h','input_probe.c','input_probe.h','io_probe.c','io_probe.h','build_vdisc.py'):
             h.update(name.encode()+b'\0'+open(os.path.join(HERE,name),'rb').read())
         h.update(('FILE_IO_LOG='+os.environ.get('FILE_IO_LOG','0')+' USB_BENCH='+os.environ.get('USB_BENCH','0')+' MMCE_BENCH='+os.environ.get('MMCE_BENCH','0')+' PORTABLE_LAUNCHER='+os.environ.get('PORTABLE_LAUNCHER','0')).encode())
         if frame_order:h.update(b'ASSET_FRAME_ORDER=1')
@@ -833,6 +853,15 @@ def main():
             assert word(site)==JAL(target), hex(site)
             words[site]=(JAL(target),JAL(syms['boot_'+name+'_hook']))
     words.update(DATA)
+    for site,delay in ((0x1f017c,0x02e0382d),(0x20f608,0x03c0382d),
+                       (0x1e4e70,0x260900a0),(0x1e500c,0x0040302d),(0x18e0a4,0x0260302d)):
+        assert word(site+4)==delay, 'personal graph delay slot at %x' % site
+    # Current song getter, completion flag, personal sample and both exits.
+    for site,expected in ((0x205e04,0x8f828a1c),(0x1f6534,0x0053882a),(0x1f6538,0x3a310001),
+                          (0x1ed900,0x0120b82d),(0x1ed910,0x00e0a82d),
+                          (0x1ed9cc,0x14200013),(0x1ed9d0,0),(0x1edb74,0x8e83002c)):
+        assert word(site)==expected, 'personal HUD precondition at %x' % site
+    assert word(0x21d2c0)==0x0000102d and word(0x21d2d4)==0x5440002b, 'percent gate'
     for va, (o_, kind, sym) in HOOKS.items():
         words[va] = (o_, NOP if kind is None else (2 if kind == 'j' else 3) << 26 | (syms[sym] >> 2) & 0x3ffffff)
     lamp_sites=reference.scan('lamp_sites',lambda:[[va,word(va)]for va in range(*LAMP_RANGE,4)if word(va)&0xffff==0x6e8 and word(va)>>26 in (0x20,0x24,0x28,0x09)])
