@@ -511,6 +511,10 @@ def _build(iso, output, bundle, target='console', progress=print, fonts=None):
                     expected=dict(bytes=tmp.stat().st_size,sha256=hash_file(tmp));manifest['files'][name]=expected
                 if row['op']=='launcher'and row.get('packing'):
                     expected=dict(bytes=tmp.stat().st_size,sha256=hash_file(tmp));manifest['files'][name]=expected
+                # Check the final wp bank regardless of recipe (copy, audio or assembled).
+                if name.startswith('a/') and expected['bytes']>=0x8010:
+                    from audio_transform import finalize_bank
+                    finalize_bank(tmp)
                 if tmp.stat().st_size != expected['bytes'] or hash_file(tmp) != expected['sha256']:
                     raise ValueError('Generated file failed SHA256: '+name)
                 os.replace(tmp,path)

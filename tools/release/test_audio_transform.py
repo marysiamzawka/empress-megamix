@@ -37,4 +37,39 @@ class AudioTests(unittest.TestCase):
         with self.assertRaises(ValueError):convert('adpcm-stream-v3',raw,len(raw))
         with self.assertRaises(ValueError):convert('unknown',raw,len(raw))
 
+class ResidentTests(unittest.TestCase):
+    def fixture(self,ids):
+        b=bytearray(0x8040+64)
+        b[:4]=b'wp\x03\0'
+        struct.pack_into('<4I',b,0x8000,3,64,1,0)
+        for i,(off,ch) in enumerate([(0,1),(16,2),(48,1)]):
+            struct.pack_into('<IIHHI',b,0x8010+i*16,off,16,ch,44100,i)
+        b[0x8040:]=bytes(range(64))
+        for i,k in enumerate(ids,1):
+            b[16*i+2]=64
+            struct.pack_into('<H',b,16*i+10,k)
+        return bytes(b)+b'padding'
+
+    def test_unchanged(self):
+        from audio_transform import normalize_bank
+        for ids in ([],[0],[0,1],[2,1,0]):
+            b=self.fixture(ids)
+            self.assertIs(normalize_bank(b),b)
+
+    def test_alias_and_stability(self):
+        from audio_transform import normalize_bank,bank_layout
+        b=self.fixture([2,1,2])
+        c=normalize_bank(b)
+        pins,refs,_=bank_layout(c,len(c))
+        self.assertEqual((pins,refs[:4]),({0,1},[1,0,1,2]))
+        self.assertEqual(c[0x8040:],bytes(range(16,64))+bytes(range(16))+b'padding')
+        self.assertEqual(normalize_bank(c),c)
+
+    def test_reject(self):
+        from audio_transform import normalize_bank
+        b=self.fixture([2])
+        for bad in (b[:80],b[:-8],b'xx'+b[2:],self.fixture([3]),b[:0x8020]+bytes(4)+b[0x8024:]):
+            with self.assertRaises(ValueError):normalize_bank(bad)
+
+
 if __name__=='__main__':unittest.main()

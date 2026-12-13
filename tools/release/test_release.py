@@ -35,6 +35,7 @@ class ReleaseTests(unittest.TestCase):
             paths[M.asset_path(M.hash_file(changed))]={'path':str(changed),'origin':[0,len(self.original)]}
             if source=='id':
                 audio=bytearray(0x8020+64);audio[:4]=b'wp\x02\x00';struct.pack_into('<2I',audio,0x8000,1,64);audio[0x8020:]=bytes(range(64))
+                struct.pack_into('<IIHHI',audio,0x8010,0,64,1,48000,0)
                 original_audio=bytes(audio);offset=iso.stat().st_size
                 with iso.open('ab')as f:f.write(original_audio)
                 audio[2]=3;struct.pack_into('<I',audio,0x8008,1)
@@ -45,6 +46,7 @@ class ReleaseTests(unittest.TestCase):
                 with iso.open('ab')as f:f.write(old)
                 repacked=bytearray(0x8020+64);repacked[:4]=b'wp\x03\x00';repacked[8:10]=bytes([63,63]);struct.pack_into('<4I',repacked,0x8000,1,64,1,0);data=bytearray(range(64))
                 for frame in range(0,64,16):data[frame]^=255;data[frame+2]=(data[frame+2]-36)&255
+                struct.pack_into('<IIHHI',repacked,0x8010,0,64,1,48000,0)
                 repacked[0x8020:]=data;out=tree/'old-audio';out.write_bytes(repacked);paths[M.asset_path(M.hash_file(out))]={'path':str(out),'origin':[offset,len(old)]}
                 runtime=tree/'runtime';runtime.write_bytes(b'homebrew')
                 paths['launcher/vdisc-portable.bin']={'path':str(runtime),'generated':'homebrew runtime'}

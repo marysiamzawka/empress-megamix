@@ -91,3 +91,71 @@ def assemble_bank(prefix,source,spans,target_size):
         source.seek(offset);raw=source.read(n)
         if len(raw)!=n:raise ValueError('Short bank source')
         yield bytes(frames(raw,0,n,36))
+
+
+# wp v3: selector zero contains the header. Only the sample index moves.
+def bank_layout(header, length):
+    if len(header)<0x8010 or header[:4]!=b'wp\x03\x00' or length>64*1024*1024:
+        raise ValueError('Unsupported bank')
+    count,size,codec,reserved=struct.unpack_from('<4I',header,0x8000)
+    start=0x8010+16*count
+    if not 0<count<=2048 or len(header)<start or start+size>length or (codec,reserved)!=(1,0):
+        raise ValueError('Invalid bank table')
+    refs=[struct.unpack_from('<H',header,i+10)[0] for i in range(16,0x8000,16)]
+    if max(refs)>=count:
+        raise ValueError('Invalid sample index')
+    pinned={ref for i,ref in enumerate(refs,1) if header[i*16+2]&64}
+    spans=[]
+    cursor=0
+    for i in range(count):
+        offset,n,ch,rate=struct.unpack_from('<IIHH',header,0x8010+16*i)
+        if offset!=cursor or not n or n%16 or ch not in (1,2) or not rate:
+            raise ValueError('Unsupported sample layout at '+str(i))
+        cursor+=n*ch
+        spans.append((start+offset,start+cursor))
+    if cursor!=size:
+        raise ValueError('Invalid sample extent')
+    return pinned,refs,spans
+
+
+def normalize_bank(data):
+    """Stable resident prefix, preserving encoded samples, aliases and trailing padding."""
+    pinned,refs,spans=bank_layout(data,len(data))
+    if pinned==set(range(len(pinned))):
+        return data
+    out=bytearray(data)
+    inverse=[0]*len(spans)
+    start=cursor=spans[0][0]
+    for new,old in enumerate(sorted(range(len(spans)),key=lambda k:k not in pinned)):
+        inverse[old]=new
+        a,b=spans[old]
+        src=0x8010+16*old
+        dst=0x8010+16*new
+        struct.pack_into('<I',out,dst,cursor-start)
+        out[dst+4:dst+16]=data[src+4:src+16]
+        out[cursor:cursor+b-a]=data[a:b]
+        cursor+=b-a
+    for i,ref in enumerate(refs,1):
+        struct.pack_into('<H',out,16*i+10,inverse[ref])
+    return bytes(out)
+
+
+def finalize_bank(path):
+    """Only operate on the builder's private temporary file, before its SHA check."""
+    import os
+    with path.open('rb') as src:
+        header=src.read(0x8010)
+        if header[:4]!=b'wp\x03\x00':
+            return
+        if len(header)<0x8010:
+            raise ValueError('Truncated bank')
+        count=struct.unpack_from('<I',header,0x8000)[0]
+        header+=src.read(16*min(count,2048))
+        pinned,_,_=bank_layout(header,path.stat().st_size)
+        if pinned==set(range(len(pinned))):
+            return
+        fixed=normalize_bank(header+src.read())
+    with path.open('wb') as dst:
+        dst.write(fixed)
+        dst.flush()
+        os.fsync(dst.fileno())
