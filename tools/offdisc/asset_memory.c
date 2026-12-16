@@ -406,12 +406,37 @@ void asset_release(void *base)
     asset_free(base);
 }
 
+/* Row 44 owns DATA1 429 and 430. Only at completed exit, when the
+ * movie and BGA object are gone, can their native slots be retired
+ * before workspace growth. A live alias would make ownership ambiguous. */
+static void asset_retire_row44_bga(void)
+{
+    u32 count=ASSET_ENTRY_COUNT;
+    for(u32 i=0;i<count;i++) {
+        u32 *entry=(u32 *)(ASSET_ENTRIES+i*0x228);
+        u32 base=entry[0],id=entry[0x84];
+        if(base && (id==429 || id==430)) {
+            u32 j;
+            for(j=0;j<count;j++) {
+                u32 *other=(u32 *)(ASSET_ENTRIES+j*0x228);
+                if(j!=i && other[0]==base)break;
+                LOOP_PAD();
+            }
+            if(j==count) {
+                asset_release((void *)base);
+                asset_failed_entry(entry);
+            }
+        }
+        LOOP_PAD();
+    }
+}
+
 /* These three native calls are AFTER the movie and song-BGA object have been
  * destroyed, at completed play/preview/training exit. Native code grows its
  * audio workspace here, BEFORE the later all-container unload. A large import
  * can occupy the space needed for that growth. Retire our owned animation
  * allocations now, and clear their native slots so the later unload cannot
- * free them twice. Ordinary/native containers retain their original lifetime.
+ * free them twice. Other native containers retain their original lifetime.
  * The original restore then runs, and its caller publishes the new audio base.
  * No gameplay, result writer, audio reader or input path is changed. */
 void asset_workspace_exit(s32 big)
@@ -423,6 +448,7 @@ void asset_workspace_exit(s32 big)
     extern void exit_trace_mark(u32);exit_trace_mark(0x14);
 #endif
     u32 i;asset_parts_t *parts;
+    if(!big && song_catalog_row(asset_song())==44)asset_retire_row44_bga();
     if(!big && asset_workspace_trimmed) {
         for(i=0;i<ASSET_ENTRY_COUNT;i++) {
             u32 *entry=(u32 *)(ASSET_ENTRIES+i*0x228);
