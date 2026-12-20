@@ -1528,7 +1528,7 @@
   "tools/offdisc/native_modifiers.c": "0204895d1c4e207bfbc25d3fda068edb65359e7bddb90dbc31f3784c69af07f8",
   "tools/offdisc/optical_ring.py": "9fc8e745a9efe53088208f87b59140eb5a7074848237298a7fd9600ec8727356",
   "tools/offdisc/patch_catalog.py": "e543a94ab9ece72f9e31dcd48fffe9fcfeed46c34d62ef166312834a31f60563",
-  "tools/offdisc/play_preview.c": "de3ac9f5b2f46b22f43d06b647f94e1d9d9be79107c6dd7e7bbb3ac9073e7566",
+  "tools/offdisc/play_preview.c": "a4d082ee87dae0764cdb63791d153f37f80a4877cc79aae383f5dec7ab77f66b",
   "tools/offdisc/play_preview_editor.c": "fa1b08d3725d81ecfa3d93acf997814a291f6622d95428576726184cb99b0edc",
   "tools/offdisc/prep_probe.c": "c3d51fbe6a5f602933841af05a149b03efa6fe18293c624eec7573ad9881c927",
   "tools/offdisc/prep_probe.h": "0a7e8e995090e261bb40bced980f6d3f6d1329287f44d4a1605d25320f95d97a",
