@@ -224,7 +224,16 @@ unsigned long long pve_ctor_call(FS_ARGS){
  else child=pv_native_ctor();
  return (unsigned long long)(unsigned long)child;
 }
-unsigned long long pve_select_init_call(FS_ARGS){if(ui_active==2 && pv && pv->phase==PV_RETURN)return 0;pv_native_select((u8 *)(unsigned long)a);return 0;}
+unsigned long long pve_select_init_call(FS_ARGS){
+    if(ui_active==2 && pv && pv->phase==PV_RETURN)return 0;
+    /* Only a real SELECT constructor replaces the three native contexts.
+     * Retire old bindings before any new address (even a reused one) is built.
+     * Keep each pool's launcher-owned listed storage and the session aliases. */
+    window_reset();
+    for(u32 k=0;k<NPOOL;k++){sdb.pools[k].ctx=0;LOOP_PAD();}
+    pv_native_select((u8 *)(unsigned long)a);
+    return 0;
+}
 /* All original callers/arguments are forwarded outside the explicit lifetime. */
 #define PV_FORWARD(name,at) unsigned long long name(FS_ARGS){if(play_preview_record)return 0;return PV_CALL(at,unsigned long long (*)(FS_ARGS))(FS_PASS);}
 PV_FORWARD(pve_graph_call,0x1e4d70)
