@@ -1431,7 +1431,7 @@
   "tools/e16/ceiling.py": "f6150680f037d2b373deecd16d35b60051e6c978c4ebc81944873ab17e286908",
   "tools/offdisc/asset_gap_trace.h": "b4b8c853e6774d72943a66d94fafad878e70fcb2999e7d5a018430f07d088035",
   "tools/offdisc/asset_heap.h": "64632f70a87e47da1e4e3f7252a86e0bd8926c6bc0fac54131208a7cf0cacc62",
-  "tools/offdisc/asset_memory.c": "47b3b5ffa08ec47be055ac8f395ebc60c0f5a4652f8771532e9bdcd09991119e",
+  "tools/offdisc/asset_memory.c": "ddf50fc2516bbeae537173d187a6782f8839f3a97e201619f9b64244b0c5e118",
   "tools/offdisc/audio_dispatch.c": "541229776bd1c2056492b2fe946a123ac93d76a174165448301c2ae465a8a309",
   "tools/offdisc/audio_probe.c": "48ae19fe04f16156f1c5598ebb3d91fe91feb12732884ff8459982490872a49f",
   "tools/offdisc/boot_journal.c": "bfe7fde636b8508432764bb8e8517e4d63618239975bdd0eb22aa5665dbc49c7",
