@@ -133,8 +133,76 @@ static void asset_frame_sample(u32 at)
 #define asset_frame_back_alloc ((void *(*)(u32))0x100320)
 #define asset_frame_back_free ((void (*)(void *))0x1002f0)
 #endif
+/* The MPEG reader owns [0x624b80,0x724b80) from constructor to worker
+ * retirement. Native BGM uses the preceding 2 MiB. Keep full-size reads
+ * (64 KiB) and an integral number of read slots. The producer reports
+ * total free bytes rather than bytes to the physical end of the ring. */
+#define MOVIE_INPUT_BASE 0x624b80u
+#define MOVIE_INPUT_BYTES 0x100000u
+#define MOVIE_READ_BYTES 0x10000u
+static void *movie_ring_frames[2];
+static void *movie_input_override;
+/* Only the two PLAY entries admit a complete plan. Other movie callers
+ * retain the original allocation and input-ring policy. */
+#ifndef ASSET_MEMORY_TEST
+#define asset_audio_base ((void *(*)(void))0x13a3c0)
+#else
+extern void *asset_audio_base(void);
+#endif
+static u32 asset_audio_failed;
+static void *reserved_work;
+static void *planned_work;
+static void *planned_frames[2];
+
+static void *asset_ring_frame(u32 bytes)
+{
+    u32 slot = movie_ring_frames[0] != 0;
+    if (movie_ring_frames[slot]) return 0;
+    u32 address;
+    if (bytes == 240u * 240u * 4u && !movie_input_override) {
+        address = MOVIE_INPUT_BASE + MOVIE_INPUT_BYTES / 2 + slot * bytes;
+    } else if (bytes == 480u * 480u * 4u && !slot &&
+               asset_memory.movie_work && !asset_memory.movie_busy &&
+               asset_memory.movie_capacity >= 4 * MOVIE_READ_BYTES) {
+        /* Large decoder work lives on the heap. Borrow its unused launcher
+         * reserve for the input stream, leaving the fixed ring for one frame. */
+        movie_input_override = asset_memory.movie_work;
+        asset_memory.movie_busy = 1;
+        address = MOVIE_INPUT_BASE;
+    } else return 0;
+    movie_ring_frames[slot] = (void *)address;
+    return movie_ring_frames[slot];
+}
+
+void asset_movie_ring_init(void *ring, void *base, u32 bytes)
+{
+    if (movie_ring_frames[0] || movie_ring_frames[1]) {
+        bytes = movie_input_override ? 4 * MOVIE_READ_BYTES : MOVIE_INPUT_BYTES / 2;
+        if (movie_input_override) base = movie_input_override;
+#ifndef ASSET_MEMORY_TEST
+        /* Drain cached writes before the decoder publishes uncached surfaces. */
+        ((void (*)(u32))0x10eee0)(0);
+#endif
+    }
+#ifndef ASSET_MEMORY_TEST
+    ((void (*)(void *,void *,u32))0x132760)(ring,base,bytes);
+#else
+    u32 *r = ring;
+    r[0] = (u32)base; r[1] = r[2] = 0; r[3] = bytes;
+#endif
+}
+
 void asset_movie_frame_free(void *p)
 {
+    for (u32 i = 0; p && i < 2; ++i) {
+        if (p != movie_ring_frames[i]) continue;
+        movie_ring_frames[i] = 0;
+        if (movie_input_override) {
+            movie_input_override = 0;
+            asset_memory.movie_busy = 0;
+        }
+        return;
+    }
     /* Native BACK nodes are kind4. The ordinary FRONT free searches kind3;
      * pair the original typed APIs, including pointers already handed out. */
     for(u32 i=0;i<2;i++)if(p && p==asset_back_frames[i]){
@@ -144,7 +212,38 @@ void asset_movie_frame_free(void *p)
 }
 static void asset_frames_cancel(void)
 {
+    if(reserved_work){asset_free(reserved_work);reserved_work=0;}
     for(u32 i=0;i<2;i++)if(asset_frames[i]){asset_movie_frame_free(asset_frames[i]);asset_frames[i]=0;}
+}
+/* After SELECT retirement and full BACK growth, before any card request.
+ * Prefer adjacent low-end F,W. If F stranded the only W gap or the
+ * pair spans holes, try largest first once, before any intervening owner.
+ * Never split one allocator node between two native destructors. */
+static void reserve_movie_pair(void)
+{
+    const u32 f=921600,w=1047040;
+    void *a=asset_alloc(f);
+    if(!a)return;
+    void *b=asset_alloc(w);
+    if(!b || (u32)b>(u32)a+f){
+        if(b)asset_free(b);
+        asset_free(a);
+        b=asset_alloc(w);
+        if(!b)return;
+        a=asset_alloc(f);
+        if(!a){asset_free(b);return;}
+    }
+    asset_frames[0]=a;reserved_work=b;
+    asset_frame_bytes=f;asset_frame_attempted=3;
+}
+/* At completed exit only. Consumed pointers have already left these slots. */
+void asset_movie_free(void *);
+static void discard_movie_plan(void)
+{
+    if(planned_work){asset_movie_free(planned_work);planned_work=0;}
+    for(u32 i=0;i<2;i++)if(planned_frames[i]){
+        asset_movie_frame_free(planned_frames[i]);planned_frames[i]=0;
+    }
 }
 static void asset_frames_reserve(u32 back)
 {
@@ -167,14 +266,24 @@ static void asset_frames_prepare(void)
     asset_frames_reserve(0);
     if(!asset_frames[0])asset_frames_reserve(1);
 }
-void *asset_movie_frame_alloc(u32 bytes)
+static void *asset_take_frame(u32 bytes)
 {
     if(bytes==asset_frame_bytes && asset_frames[0]){
         void *p=asset_frames[0];asset_frames[0]=asset_frames[1];asset_frames[1]=0;asset_frame_trace[2]++;return p;
     }
     /* A different decoder geometry cannot consume an old reservation. */
     if(asset_frames[0])asset_frame_trace[1]|=256;
-    asset_frames_cancel();return asset_alloc(bytes);
+    asset_frames_cancel();
+    return asset_alloc(bytes);
+}
+
+void *asset_movie_frame_alloc(u32 bytes)
+{
+    if (!planned_frames[0]) return asset_take_frame(bytes);
+    void *frame = planned_frames[0];
+    planned_frames[0] = planned_frames[1];
+    planned_frames[1] = 0;
+    return frame;
 }
 #endif
 
@@ -325,6 +434,13 @@ static void asset_failed_entry(u32 *entry)
  * publishes this tail only after all tables and strings are final. */
 void *asset_movie_alloc(u32 bytes)
 {
+#ifdef ASSET_FRAME_ORDER
+    if (planned_work) {
+        void *work = planned_work;
+        planned_work = 0;
+        return work;
+    }
+#endif
     if(bytes && asset_memory.movie_work && bytes<=asset_memory.movie_capacity && !asset_memory.movie_busy) {
         asset_memory.movie_busy=1;return asset_memory.movie_work;
     }
@@ -339,11 +455,57 @@ void asset_movie_free(void *base)
     asset_free(base);
 }
 
+#ifdef ASSET_FRAME_ORDER
+/* Called at the queue-idle PLAY boundary and on replay, before requesting
+ * either new audio stream. Dimensions come from the same native accessor
+ * as the constructor. Commit all three pointers together. */
+int asset_play_movie_prepare(void)
+{
+    u32 w, h;
+    if (asset_audio_failed || planned_work || planned_frames[0] || movie_ring_frames[0] || movie_ring_frames[1]) return 0;
+    asset_dimensions(&w, &h);
+    if (w != h || (w != 240 && w != 480)){asset_frames_cancel();return 0;}
+    u32 pixels = w * h;
+    if(reserved_work && w!=480)asset_frames_cancel();
+    void *work=reserved_work;
+    reserved_work=0;
+    if(!work)work=asset_movie_alloc(pixels*9/2+0x2800);
+    void *frame[2] = {0, 0};
+    if (work) {
+        for (u32 i = 0; i < 2; ++i) {
+            frame[i] = asset_take_frame(pixels * 4);
+            if (!frame[i]) frame[i] = asset_ring_frame(pixels * 4);
+            if (!frame[i]) break;
+        }
+    }
+    if (!frame[1]) {
+        if (frame[0]) asset_movie_frame_free(frame[0]);
+        if (work) asset_movie_free(work);
+        asset_frames_cancel();
+        return 0;
+    }
+    planned_work = work;
+    planned_frames[0] = frame[0];
+    planned_frames[1] = frame[1];
+    return 1;
+}
+#endif
+
 void asset_workspace(s32 big)
 {
+    s32 row=song_catalog_row(asset_song());
+    u32 plan=(row>=0 && asset_memory.trim && (u32)row<asset_memory.count)
+             ? asset_memory.trim[row] : 0;
+    u32 bytes=plan&ASSET_WORKSPACE_MASK;
+    int absolute=big && (plan&ASSET_WORKSPACE_ABSOLUTE) &&
+                 bytes>=ASSET_WORKSPACE_FLOOR && bytes<0x2000000u && !(bytes&0x7ff);
 #ifdef ASSET_FRAME_ORDER
     /* Native completed-exit/queue barriers precede every new chart. Only
      * unconsumed pointers belong to us; never free a handed-out movie frame. */
+    int clean=!asset_frames[0] && !asset_frames[1] && !planned_work &&
+              !planned_frames[0] && !planned_frames[1] &&
+              !movie_ring_frames[0] && !movie_ring_frames[1] && !asset_memory.movie_busy;
+    asset_audio_failed=0;
     asset_frames_cancel();asset_frame_attempted=asset_frame_bytes=0;
 #ifdef ASSET_GAP_TRACE
     for(u32 i=0;i<3;i++){asset_gaps[i].ready=0;LOOP_PAD();}
@@ -351,32 +513,37 @@ void asset_workspace(s32 big)
     for(u32 i=0;i<10;i++){asset_frame_trace[i]=0;LOOP_PAD();}
     u32 w=0,h=0;asset_dimensions(&w,&h);
     asset_frame_trace[0]=(w<<16)|(h&65535);
-    /* Leave480x480 geometry/work allocation unchanged. The240 decoder work is
+    /* The240 decoder work is
      * already guaranteed by the launcher's separate borrowed work area. */
     if(w==240 && h==240 && asset_memory.movie_work && asset_memory.movie_capacity>=0x41c80 && !asset_back_frames[0] && !asset_back_frames[1]){
         asset_frame_bytes=w*h*4;asset_frame_trace[1]=1;
     }
+    int pair=clean && absolute && bytes>0xd08000u && w==480 && h==480 &&
+             !asset_back_frames[0] && !asset_back_frames[1];
 #endif
 #ifdef SPR_ASYNC
     sa_retire(); /* before native PLAY workspace growth */
 #endif
-    s32 song=asset_song();
-    s32 row=song_catalog_row(song);
     asset_workspace_trimmed=0;
-    if (row>=0 && asset_memory.trim && (u32)row<asset_memory.count) {
-        u32 plan=asset_memory.trim[row];
-        if(big && (plan&ASSET_WORKSPACE_ABSOLUTE)) {
-            u32 bytes=plan&ASSET_WORKSPACE_MASK;
-            if(bytes>=ASSET_WORKSPACE_FLOOR && bytes<0x2000000u && !(bytes&0x7ff)) {
-                /* Original13a3e0 frees/reallocates708000-minus-signed-delta.
-                 * A negative delta grows beyond the ordinary floor. Keep the
-                 * entire largest referenced WVB read, not the fixed D08000
-                 * maximum. No bank, sample-cache or stream policy changes. */
-                asset_native_trim(ASSET_WORKSPACE_FLOOR-bytes);return;
+    if (absolute) {
+        u32 delta=ASSET_WORKSPACE_FLOOR-bytes;
+        asset_native_trim(delta);
+#ifdef ASSET_FRAME_ORDER
+        if(!asset_audio_base()){
+            asset_native_trim(delta);
+            if(!asset_audio_base()){
+                /* Restore idle storage only. Never start the large bank on it. */
+                asset_audio_failed=1;
+                asset_native_workspace(0);
+                return;
             }
-        } else if(!big && plan && !(plan&ASSET_WORKSPACE_ABSOLUTE)) {
-            asset_workspace_trimmed=1;asset_native_trim(plan);return;
         }
+        if(pair)reserve_movie_pair();
+#endif
+        return;
+    }
+    if(!big && plan && !(plan&ASSET_WORKSPACE_ABSOLUTE)) {
+        asset_workspace_trimmed=1;asset_native_trim(plan);return;
     }
     asset_native_workspace(big);
 }
@@ -417,7 +584,8 @@ void asset_release(void *base)
 void asset_workspace_exit(s32 big)
 {
 #ifdef ASSET_FRAME_ORDER
-    asset_frames_cancel();asset_frame_bytes=0;
+    discard_movie_plan();
+    asset_frames_cancel();asset_frame_bytes=0;asset_audio_failed=0;
 #endif
 #ifdef EXIT_TRACE
     extern void exit_trace_mark(u32);exit_trace_mark(0x14);
@@ -463,6 +631,11 @@ void asset_unpack(void *request,u32 *entry)
         total+=sizes[2+i*2];LOOP_PAD();
     }
     base=asset_alloc(total);
+#ifdef ASSET_FRAME_ORDER
+    /* Queue worker, before MAIN queue-idle. Give the card its original
+     * priority; PLAY will use only the actual gaps left after the load. */
+    if(!base && reserved_work){asset_frames_cancel();base=asset_alloc(total);}
+#endif
     if(!base) {
         offset=(meta+15)&~15u;
         base=asset_alloc(offset+sizeof(asset_parts_t));
