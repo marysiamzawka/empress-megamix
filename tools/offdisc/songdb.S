@@ -292,6 +292,7 @@ fb_hook:
         CCALL fc_hook, fold_count       # thunk 0x2113b0 (folder song count: ctx, id, diff)
         CCALL fl_hook, fold_lamp        # thunk 0x210d70 (folder lamp: ctx, id, diff)
         CCALL fo_hook, fold_copy        # thunk 0x2113c0 (open folder: ctx, id, diff, songs out, diffs out = t0)
+        CCALL restore_open_hook, song_restore_open  # SELECT re-entry only, preserve full EE saved registers
         CCALL window_random_hook, song_window_random
 
         # MUSIC NUMBER: s2 holds the original interpolated value, s4 the
