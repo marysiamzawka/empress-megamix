@@ -107,6 +107,7 @@ HOOKS = {0x1896d0: (0x27bdff90, 'j', 'menu_draw_hook'), 0x1896d4: (0xffbf0050, N
          0x2114c4: (JAL(0x213550), 'jal', 'fb_hook'), 0x2115b4: (JAL(0x213550), 'jal', 'fb_hook'),
          0x2113b0: (J(0x212960), 'j', 'fc_hook'), 0x210d70: (J(0x212c80), 'j', 'fl_hook'),
          0x2113c0: (J(0x2118b0), 'j', 'fo_hook'),
+         0x19229c: (JAL(0x18fd40), 'jal', 'restore_open_hook'),
          # Display/summary counters need the whole folder, not the native view.
          **{va: (JAL(0x2113b0), 'jal', 'ft_hook') for va in
             (0x192eb8, 0x1918e0, 0x19190c, 0x191930, 0x191944, 0x191958)},
@@ -832,6 +833,7 @@ def main():
             assert site not in words, hex(site)
             assert word(site)==JAL(target), hex(site)
             words[site]=(JAL(target),JAL(syms['boot_'+name+'_hook']))
+    assert word(0x1922a0) == 0x0260302d, 'SELECT restore must pass saved song in a2'
     words.update(DATA)
     for va, (o_, kind, sym) in HOOKS.items():
         words[va] = (o_, NOP if kind is None else (2 if kind == 'j' else 3) << 26 | (syms[sym] >> 2) & 0x3ffffff)

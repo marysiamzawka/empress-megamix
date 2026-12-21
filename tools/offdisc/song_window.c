@@ -44,6 +44,23 @@ static s32 alias_key(s32 id)
     return row<0?-1:row<FIRST?row:SONG_KEY+row-FIRST;
 }
 
+/* 19229c passes the real saved song before MS_STATE+24 is populated.
+ * Only the synchronous native open can borrow this request. */
+typedef struct { u8 *ctx; s32 folder,key,song; } restore_request_t;
+static const restore_request_t *restore_request;
+#ifndef NATIVE_FOLDER_OPEN
+#define NATIVE_FOLDER_OPEN ((unsigned long long (*)(u8 *,s32,s32,s32))0x18fd40)
+#endif
+unsigned long long song_restore_open(u8 *scene,s32 folder,s32 song,s32 ui)
+{
+    restore_request_t request={*(u8 **)(scene+0xd4),folder,alias_key(song),song};
+    const restore_request_t *outer=restore_request;
+    restore_request=&request;
+    unsigned long long result=NATIVE_FOLDER_OPEN(scene,folder,song,ui);
+    restore_request=outer;
+    return result;
+}
+
 static s32 title_compare(song_row_t *a,song_row_t *b)
 {
     u8 *x=row_record(a->key),*y=row_record(b->key);s32 i;
@@ -122,12 +139,16 @@ static void pin_alias(s32 id,u32 stamp)
     if (a!=PROBE && a!=VARIANT && song_catalog_row(id)>=FIRST)sdb.stamp[a]=stamp;
 }
 
-static s32 bind_keys(u16 *keys,s32 n)
+static s32 bind_keys(u16 *keys,s32 n,s32 protect)
 {
 #ifdef SELECT_PROFILE
     unsigned profile_start=sp_span();
 #endif
     s32 i,a,best,k,j;u32 now=++sdb.clock;
+    /* Native search still uses the signed byte. Even an unbound old
+     * alias must not be recycled into a false match before it returns. */
+    if (protect>=-128 && protect<=254 && (u8)protect>=FIRST && (u8)protect<255)
+        sdb.stamp[(u8)protect]=now;
     for (i=0;i<n;i++) {
         if (keys[i]!=NOSLOT && keys[i]>=SONG_KEY && (a=sdb.alias_of[keys[i]-SONG_KEY]))sdb.stamp[a]=now;
         LOOP_PAD();
@@ -178,6 +199,9 @@ void fold_copy(u8 *ctx,s32 id,s32 diff,u8 *songs,u8 *diffs)
     pool_t *p=pool_of(ctx,0);u8 *l; s32 vf=vf_of(id),d=dix(diff),i,k,e,n=0,
         dp=I32(ctx+0x20728),smode=I32(ctx+0x20724),mode=I32(ctx+0x20734),
         keep=MS_STATE?alias_key(I32(MS_STATE+0x24)):-1;
+    const restore_request_t *r=restore_request;
+    if (r && (r->ctx!=ctx || r->folder!=id))r=0;
+    if (r && r->key>=0)keep=r->key;
     /* Retail A-Z folders ignore LEVEL/BPM/save sorting. */
     if(vf>=VF_ALPHA && vf<VF_NOPLAY)mode=1;
     window_reset();
@@ -219,7 +243,7 @@ void fold_copy(u8 *ctx,s32 id,s32 diff,u8 *songs,u8 *diffs)
     window.initial_base=0;window.view=n>SONG_VIEW?SONG_VIEW:n;
     if (n>SONG_VIEW && keep>=0) {
         for (i=0;i<n;i++) {
-            if (window.rows[i].key==keep) {
+            if (window.rows[i].key==keep && (!r || r->key<0 || window.rows[i].diff==d)) {
                 k=i-SONG_VIEW/2;if (k<0)k=0;if (k>n-SONG_VIEW)k=n-SONG_VIEW;
                 window.initial_base=k;break;
             }
@@ -232,7 +256,7 @@ void fold_copy(u8 *ctx,s32 id,s32 diff,u8 *songs,u8 *diffs)
 #ifdef SELECT_PROFILE
         stage=sp_span();
 #endif
-        if (!bind_keys(keys,window.view))return;
+        if (!bind_keys(keys,window.view,r?r->song:-1))return;
 #ifdef SELECT_PROFILE
         if(stage)bind_ticks=sp_span()-stage;
 #endif
@@ -321,7 +345,7 @@ void song_count_wide(u8 *params,s32 value)
  * positions and per-key input logic, rebase only the bounded row arrays. */
 void song_window_tick(u8 *wheel)
 {
-    s32 i,j,n,focus,physical,delta,changed,menu;u16 keys[SONG_VIEW+2];
+    s32 i,j,n,focus,physical,delta,changed,menu,entry;u16 keys[SONG_VIEW+2];
     s32 xpos[SONG_VIEW+2];u8 lamps[SONG_VIEW+2];
     if (!window.active || !MS_STATE || wheel!=MS_WHEEL || I32(wheel+0x5f4)!=window.view)return;
     n=window.view;physical=I32(wheel+0x5f0);
@@ -334,6 +358,11 @@ void song_window_tick(u8 *wheel)
      * the folder heading/RANDOM. Keep those scene slots valid offscreen. */
     focus=(!window.initial && physical<window.header)?physical:view_global(physical);
     if (menu && I32(MS_STATE+8)==0)focus=0;
+    /* SELECT intro (phase 0) already indexes the scene arrays at +8
+     * before phase 3 accepts input. Translate that same real row with
+     * the first wheel rebase. Keep heading/RANDOM and menu shortcuts. */
+    entry=window.initial && I32(MS_STATE+0x3c)==0 && physical>=window.header &&
+          I32(MS_STATE+8)==physical && alias_key(I32(MS_STATE+0x24))==window.rows[focus-window.header].key;
     delta=physical-n/2;
     changed=window.initial || delta!=0 || focus!=view_global(physical);
     if (!window.initial && window.header && window.diffs[0]!=window.diff) {
@@ -346,7 +375,7 @@ void song_window_tick(u8 *wheel)
         xpos[i]=I32(wheel+0x634+wrap_row(i+delta,n)*4);
         lamps[i]=wheel[0x3e2+wrap_row(i+delta,n)];LOOP_PAD();
     }
-    if (!bind_keys(keys,n))return;
+    if (!bind_keys(keys,n,-1))return;
     for (i=0;i<n;i++) {
         j=wrap_row(focus+i-n/2,window.n+window.header);
         window.songs[i]=j<window.header?(j==0?125:124):key_alias(keys[i]);
@@ -357,7 +386,7 @@ void song_window_tick(u8 *wheel)
     window.origin=wrap_row(focus-n/2,window.n+window.header);window.initial=0;
     if (window.header) {window.songs[0]=125;window.diffs[0]=window.diff;}
     if (window.header>1) {window.songs[1]=124;window.diffs[1]=window.diff;}
-    if (!menu)I32(MS_STATE+8)=n/2;
+    if (!menu || entry)I32(MS_STATE+8)=n/2;
     I32(wheel+0x5f0)=n/2;
     /* Scrollbar follows the complete canonical folder, not the small view. */
     if (!menu)wheel_scroll(focus,window.n+window.header);
@@ -373,7 +402,7 @@ s32 song_window_random(s32 range)
         return wheel_random(range);
     for (j=0;j<window.view;j++) {k=alias_key((s8)(window.wheel?window.wheel[j]:window.songs[j]));keys[j]=k<0?NOSLOT:k;LOOP_PAD();}
     k=wheel_random(window.n);keys[window.view]=window.rows[k].key;
-    if (!bind_keys(keys,window.view+1))return 0;
+    if (!bind_keys(keys,window.view+1,-1))return 0;
     window.songs[window.view]=key_alias(keys[window.view]);
     window.diffs[window.view]=window.rows[k].diff;
     return window.view-2;
