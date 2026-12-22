@@ -97,7 +97,11 @@ static void pv_editor_samples(u32 hud){
    * animation handles here would enqueue a second copy. Only the disabled
    * AUTO F/S and BPM notices need isolated position samples. */
   u32 owner=cs_dp()?0:s,type=pv->display_draft.type[owner];s32 x,y;
-  if(type<3){fs_word_position(hud,s,type,&x,&y);if(type==0&&cs_ghost(s)==1)x=(s32)fs_word(hud+0x104+s*4)+124;fs_text("FAST",1,x,y,100);}
+  if(type<3){
+   fs_word_position(hud,s,type,&x,&y);
+   if(type==0&&cs_ghost(s)==1)x=(s32)fs_word(hud+0x104+s*4)+124;
+   fs_text(cs_dp()?fs_timing_text(hud,type,0):"FAST",1,x,y,100);
+  }
   type=pv->display_draft.bpm_notice[owner];if(type&&bn_position(hud,s,type,9,&x,&y)){u32 step=10;if(type>=3)fs_outside(hud,s,9,cs_dp()&&type==4,&x,&step);fs_text_sized("120 > 150",1,x,y,100,step,0,2,0,0);}
   type=cs_ghost(s);if(type){
    static const short ax[6][2]={{75,521},{203,393},{135,135},{460,460},{82,272},{155,442}};
