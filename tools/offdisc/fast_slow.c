@@ -44,7 +44,11 @@ static u32 fs_ghost_setting(void){u32 p=fs_settings();if(!fs_ghost_enabled(p))re
 #define fs_ghost_setting() 0u
 #endif
 u32 fast_slow_enabled;
-static struct {u32 fast,slow,stamp,shown,late;} fs_side[2];
+struct fs_notice {u32 stamp,shown,late;};
+static struct {
+    u32 fast,slow;
+    struct fs_notice word;
+} fs_side[2];
 /* TYPE survives the per-song counter reset, matching the supplied mod. */
 static u32 fs_type[2];
 static u32 fs_pair_drawn;
@@ -102,8 +106,9 @@ static u32 fs_outside(u32 hud,u32 side,u32 length,u32 dp_center,s32 *x,u32 *step
 static void fs_reset(void)
 {
     for(u32 s=0;s<2;s++){
-        fs_side[s].fast=fs_side[s].slow=fs_side[s].stamp=0;
-        fs_side[s].shown=fs_side[s].late=0;LOOP_PAD();
+        fs_side[s].fast=fs_side[s].slow=0;
+        fs_side[s].word.stamp=fs_side[s].word.shown=fs_side[s].word.late=0;
+        LOOP_PAD();
     }
 }
 /* One owner for retry/options/start/abort/result-end, including the original
@@ -134,18 +139,29 @@ static u32 fs_band(u32 event,s32 delta,u32 timed)
     default:return 12;
     }
 }
+static void fs_notice_hit(struct fs_notice *notice,u32 stamp,u32 late)
+{
+    notice->stamp=stamp;
+    notice->shown=1;
+    notice->late=late;
+}
+
 static void fs_record(u32 event,u32 lane,u32 side,s32 delta,u32 timed)
 {
     u32 p=fs_phase();
     if(!fast_slow_enabled || p<5 || p>=8 || side>1 || (fs_auto()&(1u<<side)))return;
-    /* DP uses one native score/result; battle keeps each player independent. */
+    /* DP shares the counters, while every timing word follows its field. */
     u32 owner=fs_dp()?0:side;
+    struct fs_notice *notice=&fs_side[side].word;
     (void)lane;
     u32 band=fs_band(event,delta,timed);
-    if(band==4){fs_side[owner].shown=0;return;}
+    if(band==4){
+        notice->shown=0;
+        return;
+    }
     if(band>8)return;
     u32 late=band>=5;
-    fs_side[owner].stamp=fs_frame();fs_side[owner].shown=1;fs_side[owner].late=late;
+    fs_notice_hit(notice,fs_frame(),late);
     /* Counter bands were empirically compared with LDJ independently of
      * timing-word visibility.
      * BAD and all empty/missed POOR bands display only, never count. */
@@ -249,6 +265,27 @@ static void fs_word_position(u32 hud,u32 side,u32 type,s32 *x,s32 *y)
     u32 step;fs_outside(hud,side,4,0,x,&step);
     *y=(type==1?by[layout]:cy[layout])-14+judge_y-235;
 }
+static u32 fs_notice_visible(const struct fs_notice *notice)
+{
+    return notice->shown && (u32)(fs_frame()-notice->stamp)<22;
+}
+
+static u32 fs_word_mask(u32 dp,u32 type)
+{
+    u32 owners=gsm_mask();
+    /* DP styles 2/3 have one score owner but two physical word fields. */
+    if(dp && type<3 && (owners&1u))return owners|2u;
+    return owners;
+}
+
+static const char *fs_timing_text(u32 hud,u32 type,u32 late)
+{
+    static const char *const words[2][2]={{"FAST","SLOW"},{"FA","SL"}};
+    s32 gap=(s32)fs_word(hud+0x108)-(s32)fs_word(hud+0x104);
+    u32 short_word=gap>=100 && gap<400 && (type==2 || (type==1 && fs_word(hud)==4));
+    return words[short_word][late!=0];
+}
+
 /* Only native1fb950's ghost text call is interposed. Native eligibility,
  * values, formatting, colour, alpha and nine draw arguments remain native. */
 unsigned long long fs_ghost_text(FS_ARGS,unsigned long long ninth,unsigned long long side)
@@ -267,7 +304,8 @@ unsigned long long fs_ghost_text(FS_ARGS,unsigned long long ninth,unsigned long 
                 c=(unsigned long long)(s32)(x+5);
             }
         }
-        if(mode==1&&fast_slow_enabled&&fs_type[fs_dp()?0:(u32)side]==0){
+        u32 dp=fs_dp();
+        if(mode==1&&fast_slow_enabled&&fs_type[dp?0:(u32)side]==0){
             const char *text=(const char *)(unsigned long)a;u32 n=0;
             while(n<16&&text[n]){n++;LOOP_PAD();}
             if(n&&n<16){
@@ -276,9 +314,9 @@ unsigned long long fs_ghost_text(FS_ARGS,unsigned long long ninth,unsigned long 
                 s32 center=(s32)fs_word(hud+0x104+(u32)side*4)+97;
                 s32 left=center-((s32)n*10+4+40)/2;
                 c=(unsigned long long)(s32)(left+5);
-                u32 owner=fs_dp()?0:(u32)side;
-                if(!(fs_auto()&(1u<<side))&&(gsm_mask()&(1u<<side))&&fs_side[owner].shown&&(u32)(fs_frame()-fs_side[owner].stamp)<22&&fs_phase()>=5&&fs_phase()<8&&fs_font_ready())
-                    fs_text(fs_side[owner].late?"SLOW":"FAST",fs_side[owner].late?4:1,left+(s32)n*10+4,fs_judge_y(hud,(u32)side)-13,100);
+                const struct fs_notice *notice=&fs_side[side].word;
+                if((!dp||!(fs_pair_drawn&(1u<<side)))&&!(fs_auto()&(1u<<side))&&(fs_word_mask(dp,0)&(1u<<side))&&fs_notice_visible(notice)&&fs_phase()>=5&&fs_phase()<8&&fs_font_ready())
+                    fs_text(notice->late?"SLOW":"FAST",notice->late?4:1,left+(s32)n*10+4,fs_judge_y(hud,(u32)side)-13,100);
                 fs_pair_drawn|=1u<<side;
             }
         }
@@ -303,14 +341,12 @@ unsigned long long fs_play(FS_ARGS)
     u32 is_dp=fs_dp();
     for(u32 s=0;s<2;s++){
         if(fs_auto()&(1u<<s)){LOOP_PAD();continue;}
-        if(!(gsm_mask()&(1u<<s)) || (is_dp && s)){LOOP_PAD();continue;}
-        u32 type=fs_type[s];
-        if(type<3 && !(type==0&&fs_player_ghost(s)==1) && fs_side[s].shown && (u32)(fs_frame()-fs_side[s].stamp)<22){
-            s32 gap=(s32)fs_word(hud+0x108)-(s32)fs_word(hud+0x104);
-            u32 short_word=gap>=100 && gap<400 && (type==2 || (type==1 && fs_word(hud)==4));
-            const char *word=fs_side[s].late?(short_word?"SL":"SLOW"):(short_word?"FA":"FAST");
+        u32 type=fs_type[is_dp?0:s];
+        if(!(fs_word_mask(is_dp,type)&(1u<<s))){LOOP_PAD();continue;}
+        const struct fs_notice *notice=&fs_side[s].word;
+        if(type<3 && !(type==0&&fs_player_ghost(s)==1) && fs_notice_visible(notice)){
             s32 x,y;fs_word_position(hud,s,type,&x,&y);
-            fs_text(word,fs_side[s].late?4:1,x,y,100);
+            fs_text(fs_timing_text(hud,type,notice->late),notice->late?4:1,x,y,100);
         }
         LOOP_PAD();
     }
@@ -321,8 +357,13 @@ unsigned long long fs_play(FS_ARGS)
 static void fs_pair_fallback(void){
  if(!fast_slow_enabled||!fs_font_ready()||fs_phase()<5||fs_phase()>=8)return;
  u32 hud=fs_word(0x2ad5e8);if(!hud)return;
- for(u32 s=0;s<2;s++){LOOP_PAD();if((fs_pair_drawn&(1u<<s))||fs_type[s]||fs_player_ghost(s)!=1||(fs_auto()&(1u<<s))||!(gsm_mask()&(1u<<s))||(fs_dp()&&s)||!fs_side[s].shown||(u32)(fs_frame()-fs_side[s].stamp)>=22)continue;
-  s32 x,y;fs_word_position(hud,s,0,&x,&y);fs_text(fs_side[s].late?"SLOW":"FAST",fs_side[s].late?4:1,x,y,100);
+ u32 dp=fs_dp();
+ for(u32 s=0;s<2;s++){
+  LOOP_PAD();
+  if((fs_pair_drawn&(1u<<s))||fs_type[dp?0:s]||fs_player_ghost(s)!=1||(fs_auto()&(1u<<s))||!(fs_word_mask(dp,0)&(1u<<s)))continue;
+  const struct fs_notice *notice=&fs_side[s].word;
+  if(!fs_notice_visible(notice))continue;
+  s32 x,y;fs_word_position(hud,s,0,&x,&y);fs_text(notice->late?"SLOW":"FAST",notice->late?4:1,x,y,100);
  }
 }
 static u32 fs_counts_ready(u32 side)
