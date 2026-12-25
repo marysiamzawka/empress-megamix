@@ -37,6 +37,40 @@ class SelectionTests(unittest.TestCase):
         state['packages']=dict(reversed(list(state['packages'].items())))
         self.assertEqual(coverage_text(state,indexed_songs(state),['old','new']),text)
 
+    def test_frozen_variant_indexes(self):
+        import hashlib,sys
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'offdisc'))
+        import chart_catalog as catalog
+        from megamix import content_id
+        inputs=Path(__file__).resolve().parents[2]/'release-inputs'
+        recipes={p.stem:json.loads(p.read_bytes()) for p in (inputs/'recipes').glob('*.json')}
+        packs={r['package']['source']:r['package'] for k,r in recipes.items() if k.endswith('-append')}
+        charts=catalog.emit(catalog.load()).encode()
+        digest=hashlib.sha256(charts).hexdigest()
+        self.assertEqual((inputs/'blobs'/digest).read_bytes(),charts)
+        gold={'gold:8','gold:96'}
+        djt={'djt:34','djt:95','djt:96'}
+        both=djt|{'distorted:44','distorted:96'}
+        focus=gold|both|{'pb:9'}
+        for target in ('console','host'):
+            recipe=recipes['id-'+target]
+            base=recipe['package']
+            self.assertEqual(recipe['files']['catalog/charts.txt']['blob'],digest)
+            self.assertEqual(base['files']['catalog/charts.txt'],dict(bytes=len(charts),sha256=digest))
+            self.assertEqual(base['content_id'],content_id(base))
+            for key,pref in [('gold:8',2),('djt:34',3)]:
+                self.assertEqual({c['column']:c['preferred'] for c in base['selection'][key]['charts']},
+                                 dict.fromkeys([0,1,2,3,5,6,7],pref))
+            for sources,expected in [
+                    (set(),set()),({'gold'},gold),({'pb'},{'pb:9'}),({'gold','pb'},gold),
+                    ({'djt'},djt),({'distorted','djt'},both),(set(packs),gold|both),
+                    (set(packs)-{'pb'},gold|both)]:
+                with self.subTest(target=target,sources=sorted(sources)):
+                    state={'packages':{'id':base,**{k:packs[k] for k in sources}}}
+                    for select in (active_songs,indexed_songs):
+                        keys={r['source']+':'+str(r['sid']) for r in select(state)}
+                        self.assertEqual(keys & focus,expected)
+
     def test_finite_gray_code_audit_matches_direct_fixture(self):
         state=self.state();plan={'selection':state['packages']['id']['selection'],'discs':[]}
         for source,p in state['packages'].items():
