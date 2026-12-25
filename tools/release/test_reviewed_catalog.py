@@ -42,6 +42,23 @@ class ReviewedCatalog(unittest.TestCase):
  def test_old_snow_uses_cs9_when_present(self):
   v=self.visible('ninth','usa','djt')
   for ch in ('SPA','SPH','DPA'):self.assertIn('ninth:30:'+ch,v);self.assertNotIn('usa:58:'+ch,v);self.assertIn('djt:63:'+ch,v)
+ def test_variant_parents_own_display_charts(self):
+  columns='SPN SPH SPA SPB DPN DPH DPA'.split()
+  for sources,parents,hidden in [
+      (('gold',),('gold:8',),('gold:96',)),
+      (('gold','pb'),('gold:8',),('gold:96','pb:9')),
+      (('pb',),('pb:9',),('gold:8','gold:96')),
+      (('djt',),('djt:34',),('djt:95','djt:96')),
+      (('distorted','djt'),('distorted:44','djt:34'),('distorted:96','djt:95','djt:96'))]:
+   with self.subTest(sources=sources):
+    visible=self.visible(*sources)
+    for parent in parents:
+     self.assertTrue({parent+':'+ch for ch in columns} <= visible)
+    self.assertFalse(any(k.rsplit(':',1)[0] in hidden for k in visible))
+  for ch in columns:
+   self.assertEqual(C.canonical(self.data,'gold:8:'+ch),'pb:9:'+ch)
+   self.assertEqual(C.canonical(self.data,'djt:34:'+ch),'djt:34:'+ch)
+
  def test_emitted_preferences_fit_existing_byte_without_changing_score_id(self):
   data=self.data;rows=[l.split()for l in C.emit(data).splitlines()if l.startswith('C tenth 59 ')];self.assertTrue(all(int(r[4])<=255 for r in rows));self.assertTrue(any(int(r[4])>1 for r in rows))
   for r in rows:
