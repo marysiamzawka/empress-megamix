@@ -383,8 +383,8 @@
         "artist": "190"
       },
       "default": {
-        "bytes": 22960,
-        "sha256": "ba203d377086462364cc15018020a2491b13f81b246d1a3f387578f2e3911249"
+        "bytes": 22816,
+        "sha256": "98a0c4fd4dd69bcf1bec5f8f95bc574854c1dd20e7d8f4533c90831390845f61"
       }
     },
     "1da6b024cd086216f68ef7dd1f1651f4e6c75af10ad74c86f0a2da824fe0076e": {
@@ -537,8 +537,8 @@
         "artist": "NAOKI feat.PAULA TERRY"
       },
       "default": {
-        "bytes": 25733,
-        "sha256": "fe21d393c33bf609b0e66d67d5ca8787b9b8de3930029ad3258ce52bef1a9072"
+        "bytes": 25650,
+        "sha256": "d6b885c38eed3a167a9e51df3d36565fbe87890f014012fcbdd02ed78ba3cb91"
       }
     },
     "2573dd92c78e39f433a6bd5e905c565435fbc34e28f4971e4b080ea69b2ac574": {
@@ -724,8 +724,8 @@
         "artist": "NAOKI feat. PAULA TERRY"
       },
       "default": {
-        "bytes": 26494,
-        "sha256": "e4482aa66ace02e2f43cfb5bb862d36a9d155035c14c15a0b4a0ed6ad1c05e53"
+        "bytes": 26491,
+        "sha256": "a6f56f3ece996a0d69c7723bf17d985ffccc65ca46aa4dec018d3ef459b1fc0c"
       }
     },
     "3126d49465c7c8dc2f905ef6a1d168369b97c73cba799b415c4f1de21fb868db": {
@@ -922,8 +922,8 @@
         "artist": "NAOKI feat.星野奏子"
       },
       "default": {
-        "bytes": 24321,
-        "sha256": "8a733f0e62a6f98a6788a4dd6d68821481760babf83783184c9fdff5c3637bc8"
+        "bytes": 24245,
+        "sha256": "189171569ae7ca298eec5770a27d4a9fda9cd1c8d0df0da69d3336596cbb8210"
       }
     },
     "3d1c9ba7b6b2f40f7c87a2bba41680c6d8b3ee523e979ac2d68858c98f0cd04d": {
@@ -1175,8 +1175,8 @@
         "artist": "NM feat.Thomas Howard"
       },
       "default": {
-        "bytes": 25040,
-        "sha256": "814f8e506dd73fdeb6f4bf148d3d62f16d01cbb62a96a9af222851715e0e36ff"
+        "bytes": 24874,
+        "sha256": "2d5fde1fd15a68e0ecae90c59d3c9b4df19c05b18dd573591786ab9059efd986"
       }
     },
     "513d91227a906fa448528f92b3e4bdef3ad8ff26e9af9cbbb726fc2136c0a1e2": {
@@ -2748,8 +2748,8 @@
         "artist": "オセロ"
       },
       "default": {
-        "bytes": 24348,
-        "sha256": "6c5b48795339592cd5f7784d4f063b29b34918640b078a88f7654765861667b2"
+        "bytes": 24398,
+        "sha256": "6bef0797d37106a27460471633f83035db1f2fd1970e8129b0453818fb05d1c1"
       }
     },
     "baab4fcb1780af2d109dec47d26bdb2c73addff3ce0b6785d0f17ddae0f03924": {

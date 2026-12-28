@@ -137,7 +137,7 @@ class Atlas:
 
 
 def split_title(text):
-    cuts=[i for i,c in enumerate(text) if c in '（([〜~-' and i] or [i for i,c in enumerate(text) if c==' ' and i]
+    cuts=[i for i,c in enumerate(text) if c in '（([〜～~-' and i] or [i for i,c in enumerate(text) if c==' ' and i]
     if not cuts:cuts=[max(1,len(text)//2)]
     cut=min(cuts,key=lambda i:abs(i-len(text)/2))
     return text[:cut].strip(),text[cut:].strip()

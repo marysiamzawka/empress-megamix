@@ -58,6 +58,27 @@ class TextTests(unittest.TestCase):
  def test_runtime_slot(self):
   p=[(0,0,0,0),(255,255,255,128)]*128
   with self.assertRaisesRegex(ValueError,'slot'):map_pixels(641,1,[(0,0,0,0)]*641,p,0)
+ def test_fullwidth_title_subtitle_separator(self):
+  # U+FF5E is used by legacy Japanese source titles as a subtitle delimiter.
+  expected=[
+   ('PARANOIA MAX','\uff5eDIRTY MIX\uff5e'),
+   ('DIVE','\uff5eINTO YOUR HEART\uff5e'),
+   ('LOVE AGAIN TONIGHT','\uff5efor Mellisa mix\uff5e'),
+   ('\u592a\u967d','\uff5eT\u30fbA\u30fbI\u30fbY\u30fbO\uff5e'),
+   ('BALLAD FOR YOU','\uff5e\u60f3\u3044\u306e\u96e8\uff5e'),
+   ('\u5929\u56fd\u306e\u30ad\u30c3\u30b9',"\uff5eD.J.TAKA'S STYLE\uff5e")]
+  catalog=json.loads((O/'text_cards.json').read_text(encoding='utf-8'))
+  rows={r['texts']['title']:r for r in catalog['cards'].values()}
+  for a,b in expected:
+   title=a+b
+   with self.subTest(title=title):
+    self.assertEqual(split_title(title),(a,b))
+    row=rows[title];data=title_card(self.a,row['texts'])
+    self.assertEqual(dict(bytes=len(data),sha256=hashlib.sha256(data).hexdigest()),row['default'])
+  # ASCII tilde and preexisting U+301C wave dash remain preferred delimiters.
+  self.assertEqual(split_title('PARANOIA MAX~DIRTY MIX~'),('PARANOIA MAX','~DIRTY MIX~'))
+  self.assertEqual(split_title('PARANOIA MAX\u301cDIRTY MIX\u301c'),('PARANOIA MAX','\u301cDIRTY MIX\u301c'))
+  self.assertEqual(split_title('LONG TITLE'),('LONG','TITLE'))
  def test_no_font_dependencies(self):
   import ast
   for name in ('text_raster.py','text_assets.py','text_native.py'):
