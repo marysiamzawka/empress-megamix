@@ -204,6 +204,9 @@ for _site,_word0,_word1,_symbol in RESOURCE_HOOKS:
     assert _site not in HOOKS and _site+4 not in HOOKS
     HOOKS[_site]=(_word0,'j',_symbol)
     HOOKS[_site+4]=(_word1,None,None)
+# PLAY title card selection: preserve native variant priority, repair dangling imported SELECT handles.
+assert 0x202760 not in HOOKS
+HOOKS[0x202760]=(JAL(0x1e3240),'jal','resource_play_title_hook')
 # Preserve original menu/UI coordinators; replace only their native data
 # transaction boundary and wrap manual/automatic entry for save policy.
 for _va,_original,_name in (
@@ -833,6 +836,7 @@ def main():
             assert word(site)==JAL(target), hex(site)
             words[site]=(JAL(target),JAL(syms['boot_'+name+'_hook']))
     words.update(DATA)
+    assert word(0x202764) == 0x0040282d, 'PLAY title selector delay slot supplies native difficulty'
     for va, (o_, kind, sym) in HOOKS.items():
         words[va] = (o_, NOP if kind is None else (2 if kind == 'j' else 3) << 26 | (syms[sym] >> 2) & 0x3ffffff)
     lamp_sites=reference.scan('lamp_sites',lambda:[[va,word(va)]for va in range(*LAMP_RANGE,4)if word(va)&0xffff==0x6e8 and word(va)>>26 in (0x20,0x24,0x28,0x09)])

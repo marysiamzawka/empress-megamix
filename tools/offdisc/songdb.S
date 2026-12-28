@@ -1195,6 +1195,7 @@ vd_fio_reject_hook:
 
         ASSET_HOOK resource_graph_target_hook, resource_graph_target
         ASSET_HOOK resource_note_count_hook, resource_note_count
+        ASSET_HOOK resource_play_title_hook, resource_play_title
         ASSET_HOOK resource_derived_save_hook, resource_derived_save
         GSM_BODY resource_profile_rebuild_body, 0x27bdff90, 0x0000282d, 0x1e1a68
         GSM_BODY resource_profile_baseline_body, 0x27bdffb0, 0xffbf0040, 0x1e1d98

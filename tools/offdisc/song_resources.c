@@ -8,6 +8,19 @@ static u8 *resource_record(s32 song)
     return rec_of(song_ctx(),row);
 }
 
+/* Call the retail selector first: difficulty, wide/original and special
+ * title variants retain their native precedence. Imported title cards are
+ * the only owner we may repair; never rewrite metadata or native records. */
+u32 resource_play_title(s32 song,s32 diff,s32 wide,s32 option,s32 special)
+{
+    u32 selected=((u32 (*)(s32,s32,s32,s32,s32))0x1e3240)(song,diff,wide,option,special);
+    if(!selected || (selected>>16))return selected;
+    s32 row=song_catalog_row(song);
+    if(row<FIRST || !sdb.recs)return selected;
+    const u8 *rec=sdb.recs+(row-FIRST)*0x134;
+    return resource_title_fallback(selected,*(const u32 *)(rec+0x98),*(const u32 *)(rec+0x94));
+}
+
 /* Native mode5 is a view of the primary SP record; the assembly routes it
  * there. Mode4 is derived from a native-only auxiliary lamp array, so an
  * imported chart gets a fresh empty view. It must never overwrite battle's
